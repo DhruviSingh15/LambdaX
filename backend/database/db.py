@@ -7,8 +7,10 @@ import datetime
 DB_PATH = "lambdax.db"
 
 def get_connection():
-    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=30.0)
+    conn = sqlite3.connect(DB_PATH, check_same_thread=False, timeout=60.0)
     conn.execute('pragma journal_mode=wal')
+    conn.execute('pragma synchronous=NORMAL')
+    conn.execute('pragma busy_timeout=60000')
     conn.row_factory = sqlite3.Row
     return conn
 

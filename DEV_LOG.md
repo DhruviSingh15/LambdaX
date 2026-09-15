@@ -1,3 +1,14 @@
+# LambdaX Development Log
+
+This file tracks all detailed changes, additions, and architectural modifications made to the LambdaX project.
+
+## [2026-09-16] Final Presentation Polish & Demo Stabilization
+- **Environment**: Fixed live demo configuration (`run_live_demo.ps1` and SQLite DB) where functions were inadvertently registered under the default `reactive` policy. Switched functions to `adaptive` to ensure the background scheduler, predictor loops, and forecasting graphs actively populate in the real-time presentation.
+- **Dashboard UI**: Refined the `Experiments.jsx` React dashboard for the final research presentation:
+  - Ensured the backend (`dashboard.py`) calculates `Resource Efficiency` dynamically and accurately as `SLA Compliance / Container-seconds` to act as the single source of truth.
+  - Improved data transparency by retaining extreme queueing anomalies (EMA fallback behavior) but surfacing them via explanatory UI tooltips.
+  - Adjusted UI chart legends and headings to strongly frame the research trade-off: LambdaX achieves massive infrastructure savings by accepting bounded queueing, rather than perfectly matching capacity to strict SLAs like MPC.
+
 ## [2026-08-23] Phase 10: Control Plane Dashboard (10.1 - 10.4)
 - **Architecture**: Engineered a React+Vite frontend (`dashboard/src`) connected to real-time FastAPI endpoints (`backend/api/dashboard.py`).
 - **Data Synchronization**: Built a live telemetry pipeline that aggregates SQLite (`invocations`, `containers`) and in-memory engine state (`PredictorManager`, `scheduler_decisions`) without hardcoded mocking.
@@ -17,10 +28,6 @@
 - **Primary Finding**: Proved the Adaptive Decision Engine achieves a 23.0% cost reduction vs the Hybrid baseline and 25.8% vs Reactive, intentionally tolerating micro-queueing (11.8% SLA dip) to prevent resource over-provisioning.
 - **Ablation & Stress**: Conducted capacity boundaries testing (demonstrating hard resource limits override predictive intelligence) and injected localized faults (proving fallback robustness to EMA during ARIMA exceptions).
 - **Status**: The LambdaX research evaluation is strictly validated and formally complete. All empirical artifacts are pushed to GitHub (tag: `v1.0.0-phase8-final`).
-
-# LambdaX Development Log
-
-This file tracks all detailed changes, additions, and architectural modifications made to the LambdaX project.
 
 ## [2026-08-20] Phase 7: Adaptive Decision Engine (7.1 - 7.5)
 - **Architecture**: Implemented `AdaptiveScheduler` in `backend/scheduler/adaptive.py`, which integrates the `HybridPredictor` output with a cost-sensitive resource optimization function.

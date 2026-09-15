@@ -14,7 +14,7 @@ def analyze_results(csv_path, out_dir):
     c_sec = df['container_seconds'].replace(0, 0.1)
     df['resource_efficiency'] = df['sla_compliance'] / c_sec
     
-    # 1. Summary Statistics
+    # 1. Summary Statistics (Per Workload)
     summary = df.groupby(['policy', 'workload']).agg(
         mean_p99=('p99_latency', 'mean'),
         std_p99=('p99_latency', 'std'),
@@ -26,6 +26,21 @@ def analyze_results(csv_path, out_dir):
         mean_re=('resource_efficiency', 'mean')
     ).reset_index()
     summary.to_csv(f"{out_dir}/phase9_summary.csv", index=False)
+    
+    # 1b. Overall Summary Statistics (Mean Across All Runs)
+    overall_summary = df.groupby(['policy']).agg(
+        mean_container_seconds=('container_seconds', 'mean'),
+        mean_p99_latency_ms=('p99_latency', 'mean'),
+        mean_p50_latency_ms=('p50_latency', 'mean'),
+        mean_sla_compliance=('sla_compliance', 'mean'),
+        mean_cold_start_rate=('cold_start_rate', 'mean'),
+        mean_resource_efficiency=('resource_efficiency', 'mean'),
+        std_container_seconds=('container_seconds', 'std'),
+        std_p99_latency_ms=('p99_latency', 'std'),
+        std_sla_compliance=('sla_compliance', 'std'),
+        n_runs=('experiment_id', 'count')
+    ).reset_index()
+    overall_summary.to_csv(f"{out_dir}/phase9_overall_summary.csv", index=False)
     
     # 2. Paired T-Tests and Wilcoxon against Adaptive
     results = []

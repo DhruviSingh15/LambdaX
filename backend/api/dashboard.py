@@ -137,32 +137,29 @@ import os
 import csv
 @router.get("/experiments")
 def get_experiments():
-    summary_path = os.path.join(os.path.dirname(__file__), "..", "..", "experiments", "results", "phase9", "phase9_summary.csv")
+    summary_path = os.path.join(os.path.dirname(__file__), "..", "..", "experiments", "results", "phase9", "phase9_overall_summary.csv")
     
-    adaptive = {}
-    mpc = {}
+    policies = []
     
     if os.path.exists(summary_path):
         with open(summary_path, "r") as f:
             reader = csv.DictReader(f)
             for row in reader:
-                # We will extract the burst_001 workload for comparison
-                if row["workload"] == "burst_001":
-                    if row["policy"] == "adaptive":
-                        adaptive = row
-                    elif row["policy"] == "mpc":
-                        mpc = row
+                cost = float(row["mean_container_seconds"])
+                sla = float(row["mean_sla_compliance"])
+                re = (sla / cost) if cost > 0 else 0
+                
+                policies.append({
+                    "policy": row["policy"],
+                    "cost": round(cost, 1),
+                    "p50": round(float(row.get("mean_p50_latency_ms", 0)), 1),
+                    "p99": round(float(row["mean_p99_latency_ms"]), 1),
+                    "sla": round(sla, 1),
+                    "cs": round(float(row["mean_cold_start_rate"]), 1),
+                    "re": round(re, 3)
+                })
                         
     return {
-        "status": "completed" if adaptive else "error",
-        "phase9": {
-            "adaptive_cost": round(float(adaptive.get("mean_cost", 0)), 2),
-            "mpc_cost": round(float(mpc.get("mean_cost", 0)), 2),
-            "adaptive_p99": round(float(adaptive.get("mean_p99", 0)), 1),
-            "mpc_p99": round(float(mpc.get("mean_p99", 0)), 1),
-            "adaptive_sla": round(float(adaptive.get("mean_sla", 0)), 1),
-            "mpc_sla": round(float(mpc.get("mean_sla", 0)), 1),
-            "adaptive_cs": round(float(adaptive.get("mean_cs", 0)), 2),
-            "mpc_cs": round(float(mpc.get("mean_cs", 0)), 2)
-        }
+        "status": "completed" if policies else "error",
+        "phase9": policies
     }

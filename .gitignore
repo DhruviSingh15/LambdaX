@@ -7,3 +7,5 @@ telemetry_log.jsonl
 .DS_Store
 experiments/results/phase8/raw/
 .pytest_cache/
+lambdax.db-shm
+lambdax.db-wal

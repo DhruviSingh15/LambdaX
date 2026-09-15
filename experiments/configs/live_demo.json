@@ -1,8 +1,8 @@
 {
-    "duration_seconds": 60,
     "workloads": [
         {
             "function_name": "hello",
+            "duration_seconds": 3600,
             "pattern": {
                 "type": "periodic",
                 "base_rps": 8.0,
@@ -12,6 +12,7 @@
         },
         {
             "function_name": "compute",
+            "duration_seconds": 3600,
             "pattern": {
                 "type": "poisson",
                 "lambda_rps": 6.0
