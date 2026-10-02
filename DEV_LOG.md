@@ -2,7 +2,73 @@
 
 This file tracks all detailed changes, additions, and architectural modifications made to the LambdaX project.
 
+## [2026-10-03] Phase 11: Research Evaluation Strengthening (11.1 - 11.6)
+
+### 11.1 — Structured Decision Telemetry
+- **Problem identified**: `scheduler_decisions` table was missing 9 fields needed for research analysis. Crucially, `predicted_demand` was storing container capacity (int) rather than raw predicted RPS, making forecast analysis ambiguous.
+- **Decision dataclass** (`backend/scheduler/adaptive/decision.py`) expanded with:
+  - `predicted_rps` — raw forecast RPS, separate from container-equivalent `predicted_demand`
+  - `queue_length` — actual integer queue depth at decision time
+  - `queue_pressure` — normalised [0,1] backlog signal (`queue_len / predicted_rps`)
+  - `sla_status` — categorical string (LARGE_POSITIVE / SMALL_POSITIVE / CRITICAL / VIOLATED)
+  - `active_containers`, `warm_containers`, `available_capacity` — pool state snapshot
+  - `containers_added`, `containers_removed` — delta accounting per decision
+- **DB migration** (`backend/database/db.py`): `_migrate_scheduler_decisions()` safely adds new columns via `ALTER TABLE` on existing databases — no data loss on restart.
+- **`_log_decision()`** in `adaptive_policy.py` updated to write all 19 fields.
+
+### 11.2 — Config Inconsistency Fixes
+- **`enable_predictive_reclaim`** was a no-op (config key existed, code did not use it). Now properly wired in `decision_engine.evaluate_background()`: when `true`, the background monitor computes the exact number of idle containers to reclaim and issues a `RECLAIM` decision with a `containers_removed` count.
+- **Three new ablation toggles** added to `config.json`: `enable_forecast`, `enable_sla`, `enable_capacity_prewarm`.
+- **Priority documentation**: Added inline comment to `config.json` and docstring to `AdaptivePolicy` stating explicitly: *"Priority was disabled (enable_priority=false) in Phase 8/9 for controlled comparison. This is the correct production default."* Prevents presenting priority as an active signal in those results.
+
+### 11.3 — Ablation Framework (7 Configurations)
+- **Research question**: Which individual signals actually contribute to Adaptive's behaviour?
+- **`experiments/ablation_runner.py`**: Manages `config.json` switching per ablation. Always restores production defaults after each run.
+- **`run_ablation_experiments.ps1`** (replaces limited Phase 7 version): Runs 7 × 3 workloads × 5 seeds = **105 paired runs**, all outputting to `experiments/results/ablation/` (Phase 8/9 results untouched).
+
+| Configuration | Forecast | Micro-Queue | SLA | Cost | Priority |
+|---|---|---|---|---|---|
+| `full_adaptive` | ✓ | ✓ | ✓ | ✓ | ✓ (enabled for this config) |
+| `no_forecast` | ✗ | ✓ | ✓ | ✓ | — |
+| `no_queue` | ✓ | ✗ | ✓ | ✓ | — |
+| `no_sla` | ✓ | ✓ | ✗ | ✓ | — |
+| `no_cost` | ✓ | ✓ | ✓ | ✗ | — |
+| `no_priority` | ✓ | ✓ | ✓ | ✓ | ✗ (= Phase 8/9 default) |
+| `no_capacity_prewarm` | ✓ | ✓ | ✓ | ✓ | — |
+
+### 11.4 — Forecast Robustness Framework
+- **Research question**: Does the Adaptive controller remain stable when the workload forecast is wrong?
+- **`backend/prediction/perturbed_predictor.py`**: Transparent wrapper around any `BasePredictor` that injects controlled perturbation without modifying the underlying forecasting code.
+  - `accurate` — pass-through baseline
+  - `under` — systematic under-prediction (`factor=0.4` → 60% of true forecast)
+  - `over` — systematic over-prediction (`factor=0.4` → 140% of true forecast)
+  - `noisy` — Gaussian noise (`stddev = factor × forecast`)
+  - `sudden_change` — suppresses forecast for `warmup_steps` calls, then releases
+- **PolicyManager** extended with 5 new policy strings: `adaptive_accurate`, `adaptive_under`, `adaptive_over`, `adaptive_noisy`, `adaptive_sudden_change`. Fixed random seed (42) ensures reproducibility.
+
+### 11.5 — Cost–SLA Operating Point Profiles
+- **Research question**: How does changing the cost/SLA preference change the measured trade-off?
+- Identified that `sla_violation_penalty` in `config.json` is the existing mechanism — parameterised it via three named JSON profiles rather than hardcoding values.
+  - `experiments/configs/cost_sla/cost_sensitive.json` — penalty=20 (queue-biased)
+  - `experiments/configs/cost_sla/balanced.json` — penalty=100 (Phase 8/9 default)
+  - `experiments/configs/cost_sla/sla_sensitive.json` — penalty=500 (provision-biased)
+- **`run_cost_sla_experiments.ps1`**: 3 × 3 × 5 = 45 paired runs → `experiments/results/cost_sla/`.
+
+### 11.6 — MPC Decision Telemetry
+- **Problem**: MPC never wrote to `scheduler_decisions`, making direct policy comparison at the decision-timeline level impossible.
+- Added `_log_decision()` to `MPCPolicy` (`backend/scheduler/mpc/mpc_policy.py`) using the identical DB schema as `AdaptivePolicy`. Called at the end of each `on_background_monitor()` optimization step.
+- Fields specific to MPC context documented (e.g., `sla_status` left empty as MPC uses a cost-function rather than categorical SLA evaluation; `queue_pressure` set to 0.0 as MPC uses queue count directly in its optimization).
+
+### Status
+- Phase 8/9 experimental results: **100% preserved, not modified**.
+- All new code verified: full import test confirms all 18 Decision fields, all ablation configs, all 5 perturbed predictors load correctly.
+- Committed: `cb66349` — `feat(research): Priority 1-6 experimental foundation improvements`
+- **Next**: Run ablation experiments (`run_ablation_experiments.ps1`), then forecast robustness, then cost-SLA, then capacity stress, then update dashboard explainability panel.
+
+---
+
 ## [2026-09-16] Final Presentation Polish & Demo Stabilization
+
 - **Environment**: Fixed live demo configuration (`run_live_demo.ps1` and SQLite DB) where functions were inadvertently registered under the default `reactive` policy. Switched functions to `adaptive` to ensure the background scheduler, predictor loops, and forecasting graphs actively populate in the real-time presentation.
 - **Dashboard UI**: Refined the `Experiments.jsx` React dashboard for the final research presentation:
   - Ensured the backend (`dashboard.py`) calculates `Resource Efficiency` dynamically and accurately as `SLA Compliance / Container-seconds` to act as the single source of truth.
