@@ -14,6 +14,33 @@ def get_connection():
     conn.row_factory = sqlite3.Row
     return conn
 
+def _migrate_scheduler_decisions(conn):
+    """Safely adds new telemetry columns to an existing scheduler_decisions table."""
+    new_columns = [
+        ("predicted_rps",       "REAL    DEFAULT 0.0"),
+        ("queue_length",        "INTEGER DEFAULT 0"),
+        ("queue_pressure",      "REAL    DEFAULT 0.0"),
+        ("sla_status",          "TEXT    DEFAULT ''"),
+        ("active_containers",   "INTEGER DEFAULT 0"),
+        ("warm_containers",     "INTEGER DEFAULT 0"),
+        ("available_capacity",  "INTEGER DEFAULT 0"),
+        ("containers_added",    "INTEGER DEFAULT 0"),
+        ("containers_removed",  "INTEGER DEFAULT 0"),
+    ]
+    cursor = conn.cursor()
+    # SQLite doesn't support IF NOT EXISTS for ALTER TABLE, so check pragma
+    cursor.execute("PRAGMA table_info(scheduler_decisions)")
+    existing = {row[1] for row in cursor.fetchall()}
+    for col_name, col_def in new_columns:
+        if col_name not in existing:
+            try:
+                cursor.execute(f"ALTER TABLE scheduler_decisions ADD COLUMN {col_name} {col_def}")
+            except Exception:
+                pass  # Column already exists or table doesn't exist yet
+    conn.commit()
+
+
+
 def init_db():
     conn = get_connection()
     cursor = conn.cursor()
@@ -83,13 +110,32 @@ def init_db():
         target_containers INTEGER,
         reason TEXT,
         confidence REAL,
-        predicted_demand REAL,
-        sla_margin_ms REAL,
+        -- Forecast signal --
+        predicted_demand REAL,        -- containers (capacity estimator output)
+        predicted_rps REAL,           -- raw predicted RPS
+        -- Queue signal --
+        queue_length INTEGER,
+        queue_pressure REAL,
         expected_wait_ms REAL,
+        -- SLA signal --
+        sla_margin_ms REAL,
+        sla_status TEXT,
+        -- Capacity signal --
+        active_containers INTEGER,
+        warm_containers INTEGER,
+        available_capacity INTEGER,
+        -- Resource signal --
         estimated_cost REAL,
+        -- Change accounting --
+        containers_added INTEGER DEFAULT 0,
+        containers_removed INTEGER DEFAULT 0,
         FOREIGN KEY (function_id) REFERENCES functions (id)
     )
     """)
+
+    # Migration: add new columns to existing scheduler_decisions tables
+    _migrate_scheduler_decisions(conn)
+
 
     # Clear containers on startup (to simulate fresh state if Docker is clean)
     # Actually, we should probably just sync it, but for Phase 2 we can start fresh.

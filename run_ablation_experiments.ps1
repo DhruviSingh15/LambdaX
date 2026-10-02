@@ -1,93 +1,121 @@
-$env:PYTHONPATH = $PWD.Path
-$config_path = "backend/scheduler/adaptive/config.json"
-$backup_path = "backend/scheduler/adaptive/config.backup.json"
+# run_ablation_experiments.ps1
+# Ablation study for the LambdaX Adaptive Decision Engine.
+#
+# For each ablation configuration, runs the same workloads and seeds as Phase 9
+# so results are directly paired for comparison.
+#
+# Ablation matrix (7 configurations):
+#   full_adaptive       - All signals active (research baseline, priority enabled)
+#   no_forecast         - Disables workload prediction
+#   no_queue            - Disables micro-queue (always provision)
+#   no_sla              - Disables SLA margin contribution
+#   no_cost             - Disables cost-model tradeoff (always provision)
+#   no_priority         - Disables priority (MATCHES Phase 8/9 production default)
+#   no_capacity_prewarm - Disables background prewarming
+#
+# Results: experiments/results/ablation/ (NOT phase8/ or phase9/)
+# Analysis: python analyze_ablation.py
 
-Copy-Item $config_path $backup_path -Force -ErrorAction SilentlyContinue
+$ablations = @("full_adaptive", "no_forecast", "no_queue", "no_sla", "no_cost", "no_priority", "no_capacity_prewarm")
+$workloads = @("burst_001", "periodic_001", "mixed_001")
+$seeds     = @(101, 202, 303, 404, 505)
 
-$ablations = @(
-    @{ Name = "A_Full_Adaptive"; Priority = "True"; MicroQueue = "True"; Cost = "True"; Reclaim = "True" },
-    @{ Name = "B_No_Priority"; Priority = "False"; MicroQueue = "True"; Cost = "True"; Reclaim = "True" },
-    @{ Name = "C_No_MicroQueue"; Priority = "True"; MicroQueue = "False"; Cost = "True"; Reclaim = "True" },
-    @{ Name = "D_No_Cost"; Priority = "True"; MicroQueue = "True"; Cost = "False"; Reclaim = "True" },
-    @{ Name = "E_No_Reclaim"; Priority = "True"; MicroQueue = "True"; Cost = "True"; Reclaim = "False" }
-)
+$out_dir  = ".\experiments\results\ablation"
+$raw_dir  = "$out_dir\raw"
+$csv_path = "$out_dir\ablation_raw_results.csv"
 
-New-Item -ItemType Directory -Force -Path ".\experiments\results\phase7" | Out-Null
+New-Item -ItemType Directory -Force -Path $out_dir | Out-Null
+New-Item -ItemType Directory -Force -Path $raw_dir | Out-Null
 
-foreach ($ablation in $ablations) {
-    Write-Host "Running Ablation Config: $($ablation.Name)"
-    
-    # Update config.json using python to ensure valid json
-    $py_script = @"
-import json
-with open('$config_path', 'r') as f:
-    d = json.load(f)
-d['enable_priority'] = $($ablation.Priority)
-d['enable_micro_queue'] = $($ablation.MicroQueue)
-d['enable_cost_model'] = $($ablation.Cost)
-d['enable_predictive_reclaim'] = $($ablation.Reclaim)
-with open('$config_path', 'w') as f:
-    json.dump(d, f, indent=4)
-"@
-    $py_script | Out-File "update_config.py" -Encoding utf8
-    .\venv\Scripts\python.exe update_config.py
-    
-    # Clean state
-    Remove-Item -Path "lambdax.db" -Force -ErrorAction SilentlyContinue
-    docker rm -f (docker ps -aq) 2>$null
-    
-    # Start server
-    $job = Start-Job -ScriptBlock {
-        param($path)
-        Set-Location $path
-        $env:PYTHONPATH = $path
-        .\venv\Scripts\python.exe -m uvicorn backend.main:app --port 8000
-    } -ArgumentList $PWD.Path
-    
-    # Wait for server
-    $server_up = $false
-    for ($i = 0; $i -lt 15; $i++) {
-        $tcpCheck = Test-NetConnection -ComputerName 127.0.0.1 -Port 8000 -InformationLevel Quiet -WarningAction SilentlyContinue
-        if ($tcpCheck -eq $true) {
-            $server_up = $true
-            break
+# Write CSV header
+"experiment_id,ablation,workload,seed,repetition,function,sla_compliance,cold_start_rate,p50_latency_ms,p95_latency_ms,p99_latency_ms,p95_queue_ms,container_seconds,invocation_count" | Out-File $csv_path -Encoding utf8
+
+Write-Host "=== LambdaX Ablation Study ==="
+Write-Host "Ablations: $($ablations -join ', ')"
+Write-Host "Workloads: $($workloads -join ', ')"
+Write-Host "Seeds:     $($seeds -join ', ')"
+Write-Host "Total runs: $($ablations.Count * $workloads.Count * $seeds.Count)"
+Write-Host ""
+
+$rep = 1
+foreach ($seed in $seeds) {
+    foreach ($wl in $workloads) {
+        foreach ($ablation in $ablations) {
+            $configPath = ".\experiments\configs\$wl.json"
+            $exp_id     = "ablation_${ablation}_${wl}_${seed}"
+            $run_dir    = "$raw_dir\run_$exp_id"
+            New-Item -ItemType Directory -Force -Path $run_dir | Out-Null
+
+            Write-Host "--- Running: $exp_id ---"
+
+            # 1. Apply ablation configuration
+            $env:PYTHONPATH = $PWD.Path
+            .\\venv\\Scripts\\python.exe .\\experiments\\ablation_runner.py $ablation
+            if ($LASTEXITCODE -ne 0) {
+                Write-Host "ERROR: Failed to apply ablation '$ablation'. Skipping."
+                continue
+            }
+
+            # 2. Clean DB and containers
+            Remove-Item -Path "lambdax.db" -Force -ErrorAction SilentlyContinue
+            docker rm -f (docker ps -aq) 2>$null
+
+            # 3. Start server
+            $job = Start-Job -ScriptBlock {
+                param($path)
+                Set-Location $path
+                $env:PYTHONPATH = $path
+                .\\venv\\Scripts\\python.exe -m uvicorn backend.main:app --port 8000
+            } -ArgumentList $PWD.Path
+
+            # 4. Wait for server
+            $server_up = $false
+            for ($i = 0; $i -lt 20; $i++) {
+                $tcpCheck = Test-NetConnection -ComputerName 127.0.0.1 -Port 8000 -InformationLevel Quiet -WarningAction SilentlyContinue
+                if ($tcpCheck -eq $true) { $server_up = $true; break }
+                Start-Sleep -Seconds 1
+            }
+
+            if (-not $server_up) {
+                Write-Host "ERROR: Server failed to start for $exp_id. Skipping."
+                Stop-Job -Job $job -ErrorAction SilentlyContinue
+                Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+                .\\venv\\Scripts\\python.exe .\\experiments\\ablation_runner.py --restore
+                continue
+            }
+
+            # 5. Register functions with adaptive policy
+            .\\venv\\Scripts\\python.exe .\\backend\\utils\\register_functions.py $configPath adaptive
+
+            # 6. Run workload with fixed seed
+            .\\venv\\Scripts\\python.exe .\\workloads\\runner.py $configPath --seed $seed
+
+            # 7. Validate and record
+            $valid = .\\venv\\Scripts\\python.exe .\\backend\\utils\\validate_run.py lambdax.db $configPath
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "  VALID: $exp_id"
+                $row = .\\venv\\Scripts\\python.exe .\\workloads\\reporter_csv.py $exp_id $ablation $wl $seed $rep 2>&1
+                if ($row) { $row | Out-File $csv_path -Append -Encoding utf8 }
+            } else {
+                Write-Host "  INVALID: $exp_id"
+                "INVALID: $valid" | Out-File "$run_dir\invalid.log" -Encoding utf8
+            }
+
+            # 8. Save DB snapshot
+            Copy-Item -Path "lambdax.db" -Destination "$run_dir\lambdax.db" -Force -ErrorAction SilentlyContinue
+
+            # 9. Stop server
+            Stop-Job -Job $job -ErrorAction SilentlyContinue
+            Remove-Job -Job $job -Force -ErrorAction SilentlyContinue
+            Start-Sleep -Seconds 2
         }
-        Start-Sleep -Seconds 1
     }
-    
-    if (-not $server_up) {
-        Write-Host "Server failed to start!"
-        break
-    }
-    
-    # Register function
-    $payload = @{
-        name = "hello"
-        image = "lambdax-hello:latest"
-        max_containers = 10
-        idle_timeout_seconds = 10
-        scheduling_policy = "adaptive"
-        min_containers = 0
-    }
-    Invoke-RestMethod -Uri "http://127.0.0.1:8000/functions/register" -Method Post -Body ($payload | ConvertTo-Json) -ContentType "application/json" | Out-Null
-    
-    # Run workload
-    Write-Host "Starting workload for $($ablation.Name)..."
-    .\venv\Scripts\python.exe .\workloads\runner.py ".\experiments\configs\mixed_001.json"
-    
-    # Generate Report
-    $report_file = ".\experiments\results\phase7\ablation_$($ablation.Name).txt"
-    .\venv\Scripts\python.exe .\workloads\reporter.py > $report_file
-    
-    # Stop Server
-    Stop-Job -Job $job
-    Remove-Job -Job $job -Force
-    
-    # Wait for processes to exit
-    Start-Sleep -Seconds 3
+    $rep++
 }
 
-# Restore config
-Copy-Item $backup_path $config_path -Force
-Remove-Item "update_config.py" -Force
-Write-Host "Ablation Experiments Completed!"
+# 10. Restore production defaults
+.\\venv\\Scripts\\python.exe .\\experiments\\ablation_runner.py --restore
+Write-Host ""
+Write-Host "=== Ablation Study Complete ==="
+Write-Host "Raw CSV: $csv_path"
+Write-Host "Run: python analyze_ablation.py"

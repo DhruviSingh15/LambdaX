@@ -15,8 +15,18 @@
         "container_second_cost": 0.001,
         "memory_weight_per_mb": 0.001
     },
+
+    "_comment_priority": "enable_priority=false is the PRODUCTION DEFAULT. Phase 8/9 experiments ran with priority disabled for controlled comparison. Priority-aware scheduling can be enabled for the ablation 'full_adaptive' configuration.",
     "enable_priority": false,
+
     "enable_micro_queue": true,
     "enable_cost_model": true,
-    "enable_predictive_reclaim": true
+
+    "_comment_predictive_reclaim": "enable_predictive_reclaim is now properly wired in decision_engine.py. When true, the background monitor will issue RECLAIM decisions for idle containers that exceed predicted demand. When false, only the idle-timeout reaper reclaims containers.",
+    "enable_predictive_reclaim": true,
+
+    "_comment_ablation_toggles": "The following toggles are used by ablation experiments. Do not change the production defaults.",
+    "enable_forecast": true,
+    "enable_sla": true,
+    "enable_capacity_prewarm": true
 }

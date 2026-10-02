@@ -8,6 +8,7 @@ from backend.scheduler.mpc.mpc_config import MPCConfig
 from backend.scheduler.mpc.mpc_state import MPCState
 from backend.scheduler.mpc.mpc_controller import MPCController
 from backend.scheduler.adaptive.action import DecisionAction
+from backend.database import db
 
 class MPCPolicy(SchedulingPolicy):
     def __init__(self, predictor=None):
@@ -19,8 +20,53 @@ class MPCPolicy(SchedulingPolicy):
         self.config = MPCConfig.load_from_file()
         self.controller = MPCController(self.config)
         self.last_run = 0
-        
+
+    def _log_decision(self, func_id: str, decision, queue_length: int = 0,
+                      active_containers: int = 0, warm_containers: int = 0,
+                      max_containers: int = 5) -> None:
+        """Log MPC decision to scheduler_decisions using the same schema as AdaptivePolicy."""
+        try:
+            predicted_rps = decision.predicted_demand  # MPC predicted_demand is already RPS
+            available_capacity = max(0, max_containers - active_containers)
+            query = """
+                INSERT INTO scheduler_decisions
+                (function_id, timestamp, action, target_containers, reason, confidence,
+                 predicted_demand, predicted_rps,
+                 queue_length, queue_pressure, expected_wait_ms,
+                 sla_margin_ms, sla_status,
+                 active_containers, warm_containers, available_capacity,
+                 estimated_cost, containers_added, containers_removed)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+            containers_added   = max(0, decision.target_containers - warm_containers)
+            containers_removed = max(0, warm_containers - decision.target_containers)
+            params = (
+                func_id,
+                decision.timestamp,
+                decision.action.value,
+                decision.target_containers,
+                decision.reason,
+                decision.confidence,
+                decision.predicted_demand,   # container-equivalent
+                predicted_rps,               # same as predicted_demand for MPC
+                queue_length,
+                0.0,                         # queue_pressure (not computed by MPC)
+                0.0,                         # expected_wait_ms (not computed by MPC per-request)
+                decision.sla_margin,
+                "",                          # sla_status (not categorised by MPC)
+                active_containers,
+                warm_containers,
+                available_capacity,
+                decision.estimated_cost,
+                containers_added,
+                containers_removed,
+            )
+            db.execute_write(query, params)
+        except Exception:
+            pass  # Never surface telemetry errors to the scheduling path
+
     def on_request_arrival(self, func: Dict[str, Any], queue_length: int, pool_manager) -> bool:
+
         """
         Record the request for future forecasting.
         Return True to allow reactive allocation if no containers exist.
@@ -80,8 +126,18 @@ class MPCPolicy(SchedulingPolicy):
         
         # 3. Optimize Action
         decision = self.controller.optimize_action(state)
-        
-        # 4. Execute Action
+
+        # 4. Log decision telemetry (same schema as AdaptivePolicy)
+        self._log_decision(
+            func_id=func_id,
+            decision=decision,
+            queue_length=queued_requests,
+            active_containers=current_warm,
+            warm_containers=max(0, current_warm - busy_containers),
+            max_containers=max_containers,
+        )
+
+        # 5. Execute Action
         if decision.action == DecisionAction.PREWARM:
             shortage = decision.target_containers - current_warm
             if shortage > 0:
@@ -89,7 +145,7 @@ class MPCPolicy(SchedulingPolicy):
                     pool_manager.provision_async(func_id)
                     
         # Note: RECLAIM action is handled passively via can_reap() hook.
-        # If MPC wanted to reclaim, we'll let can_reap handle it on the next sweep.
+
 
     def can_reap(self, func: Dict[str, Any], container_record: Dict[str, Any], current_pool_size: int, pool_manager=None) -> bool:
         """

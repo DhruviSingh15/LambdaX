@@ -41,24 +41,45 @@ def _create_trained_hybrid():
 
 from backend.scheduler.adaptive.adaptive_policy import AdaptivePolicy
 from backend.scheduler.mpc.mpc_policy import MPCPolicy
+from backend.prediction.perturbed_predictor import PerturbedPredictor
 
 class PolicyManager:
     def __init__(self):
+        # Build the base hybrid predictor once (trained at startup)
+        _hybrid = _create_trained_hybrid()
+
         self.policies = {
-            "reactive": ReactivePolicy(),
-            "fixed": FixedPoolPolicy(),
-            "threshold": ThresholdPolicy(),
-            "predictive": PredictivePolicy(ExponentialSmoothingPredictor(alpha=0.5)),
-            "predictive_naive": PredictivePolicy(NaivePredictor()),
-            "predictive_ma": PredictivePolicy(MovingAveragePredictor(window=5)),
-            "predictive_ema": PredictivePolicy(ExponentialSmoothingPredictor(alpha=0.5)),
+            # --- Baseline policies ---
+            "reactive":          ReactivePolicy(),
+            "fixed":             FixedPoolPolicy(),
+            "threshold":         ThresholdPolicy(),
+            "predictive":        PredictivePolicy(ExponentialSmoothingPredictor(alpha=0.5)),
+            "predictive_naive":  PredictivePolicy(NaivePredictor()),
+            "predictive_ma":     PredictivePolicy(MovingAveragePredictor(window=5)),
+            "predictive_ema":    PredictivePolicy(ExponentialSmoothingPredictor(alpha=0.5)),
             "predictive_hybrid": PredictivePolicy(_create_trained_hybrid()),
+
+            # --- Adaptive (Phase 8/9 production: priority disabled) ---
             "adaptive": AdaptivePolicy(_create_trained_hybrid()),
+
+            # --- MPC baseline ---
             "mpc": MPCPolicy(_create_trained_hybrid()),
-            # Test Policies
+
+            # ----------------------------------------------------------------
+            # Forecast Robustness variants (Priority 4)
+            # Each wraps the same HybridPredictor in a PerturbedPredictor.
+            # Seeds are fixed (42) for reproducibility.
+            # ----------------------------------------------------------------
+            "adaptive_accurate":      AdaptivePolicy(PerturbedPredictor(_create_trained_hybrid(), mode="accurate")),
+            "adaptive_under":         AdaptivePolicy(PerturbedPredictor(_create_trained_hybrid(), mode="under",         factor=0.4, random_seed=42)),
+            "adaptive_over":          AdaptivePolicy(PerturbedPredictor(_create_trained_hybrid(), mode="over",          factor=0.4, random_seed=42)),
+            "adaptive_noisy":         AdaptivePolicy(PerturbedPredictor(_create_trained_hybrid(), mode="noisy",         factor=0.3, random_seed=42)),
+            "adaptive_sudden_change": AdaptivePolicy(PerturbedPredictor(_create_trained_hybrid(), mode="sudden_change", factor=0.0, warmup_steps=15, random_seed=42)),
+
+            # --- Test / fault-injection policies ---
             "test_crashing": PredictivePolicy(CrashingPredictor()),
-            "test_invalid": PredictivePolicy(InvalidPredictor()),
-            "test_zero": PredictivePolicy(ZeroPredictor())
+            "test_invalid":  PredictivePolicy(InvalidPredictor()),
+            "test_zero":     PredictivePolicy(ZeroPredictor()),
         }
         self.last_forecasts = {}
         
