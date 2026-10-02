@@ -59,24 +59,17 @@ class AdaptivePolicy(SchedulingPolicy):
 
     def _get_predicted_demand_and_rps(self, func_id: str):
         """
-        Returns (desired_containers: int, predicted_rps: float).
+        Returns (desired_containers: int, predicted_rps: float) from a SINGLE
+        forecast computation via PredictorManager.get_forecast_and_capacity().
 
-        PredictorManager.get_desired_capacity() returns containers.
-        The raw predicted RPS is extracted separately from the request buffer
-        via the predictor's predict() call so both metrics are captured.
+        Both values originate from the same forecast_array, so the RPS recorded
+        in telemetry is exactly the value that drove the capacity decision.
+        This satisfies the Step B requirement: forecast → capacity → telemetry
+        all use the same computation.
         """
-        history = self.predictor_manager._get_recent_rps_history(func_id)
+        predicted_rps, desired_containers = self.predictor_manager.get_forecast_and_capacity(func_id)
+        return float(desired_containers), predicted_rps
 
-        # Get raw RPS prediction for the next horizon step
-        try:
-            predicted_rps = float(self.predictor_manager.predictor.predict(history, horizon=1))
-        except Exception:
-            predicted_rps = 0.0
-
-        # Get capacity (containers) from the full pipeline
-        desired_containers = float(self.predictor_manager.get_desired_capacity(func_id))
-
-        return desired_containers, max(0.0, predicted_rps)
 
     def _log_decision(self, func_id: str, decision) -> None:
         """Write all telemetry fields to scheduler_decisions."""
