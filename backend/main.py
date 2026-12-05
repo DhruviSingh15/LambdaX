@@ -1,5 +1,13 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+
+# Preload heavy modules to avoid import lock starvation by background threads
+try:
+    import statsmodels.tsa.arima.model
+    import scipy
+except ImportError:
+    pass
+
 from backend.api import invocations, dashboard
 from backend.database import db
 from backend.containers.docker_manager import docker_manager

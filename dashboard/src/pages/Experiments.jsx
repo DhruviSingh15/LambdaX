@@ -99,7 +99,7 @@ const Experiments = () => {
             <div>
               <h4 className="mb-2 text-secondary">RESOURCE COST (Container-s)</h4>
               <div style={{ display: 'flex', flexDirection: 'column', gap: '0.5rem', fontFamily: 'monospace' }}>
-                {data.sort((a, b) => a.cost - b.cost).map(d => (
+                {[...data].sort((a, b) => a.cost - b.cost).map(d => (
                   <div key={`bar-${d.policy}`} style={{ display: 'flex', alignItems: 'center' }}>
                     <div style={{ width: '100px', fontSize: '0.8rem', color: d.policy === 'adaptive' ? 'var(--accent-color)' : 'var(--text-color)' }}>
                       {policyLabels[d.policy].split(' ')[0]}

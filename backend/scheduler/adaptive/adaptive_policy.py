@@ -61,11 +61,6 @@ class AdaptivePolicy(SchedulingPolicy):
         """
         Returns (desired_containers: int, predicted_rps: float) from a SINGLE
         forecast computation via PredictorManager.get_forecast_and_capacity().
-
-        Both values originate from the same forecast_array, so the RPS recorded
-        in telemetry is exactly the value that drove the capacity decision.
-        This satisfies the Step B requirement: forecast → capacity → telemetry
-        all use the same computation.
         """
         predicted_rps, desired_containers = self.predictor_manager.get_forecast_and_capacity(func_id)
         return float(desired_containers), predicted_rps

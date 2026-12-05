@@ -53,8 +53,20 @@ class PoolManager:
             )
             return containers[0]['count'] if containers else 0
 
+    def get_busy_container_count(self, function_id: str) -> int:
+        cond = self._get_condition(function_id)
+        with cond:
+            containers = db.execute_read(
+                "SELECT COUNT(*) as count FROM containers WHERE function_id = ? AND state = 'BUSY'",
+                (function_id,)
+            )
+            return containers[0]['count'] if containers else 0
+
     def get_current_queue_length(self, function_id: str) -> int:
         return self.function_queues.get(function_id, 0)
+
+    def get_queue_length(self, function_id: str) -> int:
+        return self.get_current_queue_length(function_id)
         
     def apply_policy(self, function_name: str):
         func = db.execute_read_one("SELECT * FROM functions WHERE name = ?", (function_name,))
@@ -65,9 +77,13 @@ class PoolManager:
     def provision_async(self, function_name: str):
         threading.Thread(target=self._provision_worker, args=(function_name,), daemon=True).start()
         
-    def _provision_worker(self, function_name: str):
-        func = db.execute_read_one("SELECT * FROM functions WHERE name = ?", (function_name,))
+    def _provision_worker(self, function_name_or_id: str):
+        func = db.execute_read_one(
+            "SELECT * FROM functions WHERE name = ? OR id = ?",
+            (function_name_or_id, function_name_or_id)
+        )
         if not func: return
+        function_name = func['name']
         func_id = func['id']
         max_containers = func['max_containers']
         
@@ -221,6 +237,9 @@ class PoolManager:
                 status = docker_manager.inspect_container(c['container_id'])
                 if status not in ("running", "created"):
                     db.execute_write("UPDATE containers SET state = 'ERROR' WHERE id = ?", (c['id'],))
+                    
+        # Remove ERROR containers so they don't permanently consume capacity
+        db.execute_write("UPDATE containers SET state = 'REMOVED' WHERE function_id = ? AND state = 'ERROR'", (function_id,))
 
     def _background_reaper(self):
         while True:

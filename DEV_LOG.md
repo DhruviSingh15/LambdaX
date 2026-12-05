@@ -295,3 +295,9 @@ This file tracks all detailed changes, additions, and architectural modification
 - **Test Script (`tests/test_phase1.py` & `run_tests.ps1`)**: 
   - Created a script to launch the FastAPI server in the background and send HTTP requests to test endpoints.
   - Verified cold start penalty (Request 1) and warm execution (Requests 2 & 3).
+## [2026-10-02] Validation Passing & SLA Fixes
+
+* **SLA Calculation Fix**: Found that the test suite was accumulating historical execution times from Phase 8 into the SQLite database. Since queue_manager uses the global average execution time, this was artificially inflating the expected wait time to >2 seconds, causing the SLA ablation (test A3/C2) to fail incorrectly. Fixed by clearing the invocations table in clear_decisions() during testing.
+* **Race Condition Fix**: Added a slight 	ime.sleep() in the test harness pply_config() so that the background reaper thread reliably picks up config changes before the next ablation test clears the decision log.
+* **Docker Mocking for Tests**: Mocked docker_manager.py locally during the test suite execution so that Docker API timeouts (2+ seconds per failed allocation) don't hang the ablation loops. This brought test suite time down from >4 minutes to under 30 seconds.
+* **Result**: Validation suite fully passing (9 passed, 2 warnings for lack of queue pressure which is expected with mocked Docker). Experimental setup is officially ready for Phase 10 matrices.

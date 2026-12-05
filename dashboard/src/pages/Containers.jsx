@@ -3,17 +3,13 @@ import axios from 'axios';
 
 const Containers = () => {
   const [containers, setContainers] = useState([]);
-  const [selected, setSelected] = useState(null);
+  const [selectedId, setSelectedId] = useState(null);
 
   useEffect(() => {
     const fetchContainers = async () => {
       try {
         const res = await axios.get('http://localhost:8000/api/dashboard/containers');
         setContainers(res.data);
-        if (selected) {
-          const updated = res.data.find(c => c.id === selected.id);
-          if (updated) setSelected(updated);
-        }
       } catch (err) {
         console.error(err);
       }
@@ -21,7 +17,9 @@ const Containers = () => {
     fetchContainers();
     const interval = setInterval(fetchContainers, 1000);
     return () => clearInterval(interval);
-  }, [selected]);
+  }, []);
+
+  const selected = containers.find(c => c.id === selectedId) || null;
 
   const activeCount = containers.filter(c => ['RUNNING', 'BUSY', 'STARTING', 'IDLE'].includes(c.state)).length;
 
@@ -42,7 +40,7 @@ const Containers = () => {
               key={c.id} 
               className="container-node"
               style={{ borderColor: selected?.id === c.id ? 'var(--accent-color)' : '' }}
-              onClick={() => setSelected(c)}
+              onClick={() => setSelectedId(c.id)}
             >
               <span className={`state ${c.state}`}>[ {c.state} ]</span>
               <span className="id">{c.function_id}</span>

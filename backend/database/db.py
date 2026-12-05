@@ -1,5 +1,6 @@
 import sqlite3
 import os
+import time
 from typing import Dict, Any, List, Optional
 import uuid
 import datetime
@@ -145,24 +146,53 @@ def init_db():
     conn.close()
 
 def execute_write(query: str, params: tuple = ()):
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(query, params)
-        conn.commit()
-    finally:
-        conn.close()
+    retries = 10
+    for attempt in range(retries):
+        conn = get_connection()
+        try:
+            with conn:
+                conn.execute(query, params)
+            return True
+        except sqlite3.OperationalError as e:
+            if "locked" in str(e).lower() and attempt < retries - 1:
+                time.sleep(0.5)
+            else:
+                raise
+        finally:
+            conn.close()
+    raise Exception("Database locked too long")
 
 def execute_read(query: str, params: tuple = ()) -> List[Dict[str, Any]]:
-    conn = get_connection()
-    try:
-        cursor = conn.cursor()
-        cursor.execute(query, params)
-        rows = cursor.fetchall()
-        return [dict(row) for row in rows]
-    finally:
-        conn.close()
+    retries = 10
+    for attempt in range(retries):
+        conn = get_connection()
+        try:
+            with conn:
+                cursor = conn.execute(query, params)
+                return [dict(row) for row in cursor.fetchall()]
+        except sqlite3.OperationalError as e:
+            if "locked" in str(e).lower() and attempt < retries - 1:
+                time.sleep(0.5)
+            else:
+                raise
+        finally:
+            conn.close()
+    raise Exception("Database locked too long")
 
 def execute_read_one(query: str, params: tuple = ()) -> Optional[Dict[str, Any]]:
-    rows = execute_read(query, params)
-    return rows[0] if rows else None
+    retries = 10
+    for attempt in range(retries):
+        conn = get_connection()
+        try:
+            with conn:
+                cursor = conn.execute(query, params)
+                row = cursor.fetchone()
+                return dict(row) if row else None
+        except sqlite3.OperationalError as e:
+            if "locked" in str(e).lower() and attempt < retries - 1:
+                time.sleep(0.5)
+            else:
+                raise
+        finally:
+            conn.close()
+    raise Exception("Database locked too long")

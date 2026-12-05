@@ -29,6 +29,9 @@ def _now():
 
 @router.post("/functions/register")
 def register_function(config: FunctionConfig):
+    import time
+    start = time.time()
+    print(f"[register] Start {config.name}")
     func_id = str(uuid.uuid4())
     try:
         db.execute_write(
@@ -37,6 +40,7 @@ def register_function(config: FunctionConfig):
             (func_id, config.name, config.image, config.memory_mb, config.sla_ms, config.max_containers, config.max_warm_containers, config.idle_timeout_seconds, config.scheduling_policy, config.min_containers, config.queue_threshold, _now())
         )
     except Exception as e:
+        print(f"[register] Insert failed ({time.time()-start:.2f}s): {e}")
         # If it already exists, update it
         func = db.execute_read_one("SELECT * FROM functions WHERE name = ?", (config.name,))
         if func:
@@ -48,9 +52,11 @@ def register_function(config: FunctionConfig):
         else:
              raise HTTPException(status_code=400, detail=f"Database error: {e}")
              
+    print(f"[register] DB operations done ({time.time()-start:.2f}s). Applying policy...")
     # Trigger pool manager to handle prewarming if policy is fixed
     pool_manager.apply_policy(config.name)
-             
+    
+    print(f"[register] Done ({time.time()-start:.2f}s).")         
     return {"status": "registered", "function_id": func_id}
 
 @router.get("/functions")

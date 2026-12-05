@@ -3,17 +3,13 @@ import axios from 'axios';
 
 const Functions = () => {
   const [functions, setFunctions] = useState([]);
-  const [selectedFunc, setSelectedFunc] = useState(null);
+  const [selectedFuncId, setSelectedFuncId] = useState(null);
 
   useEffect(() => {
     const fetchFuncs = async () => {
       try {
         const res = await axios.get('http://localhost:8000/api/dashboard/functions');
         setFunctions(res.data);
-        if (selectedFunc) {
-          const updated = res.data.find(f => f.id === selectedFunc.id);
-          if (updated) setSelectedFunc(updated);
-        }
       } catch (err) {
         console.error(err);
       }
@@ -21,7 +17,9 @@ const Functions = () => {
     fetchFuncs();
     const interval = setInterval(fetchFuncs, 1000);
     return () => clearInterval(interval);
-  }, [selectedFunc]);
+  }, []);
+
+  const selectedFunc = functions.find(f => f.id === selectedFuncId) || null;
 
   return (
     <div>
@@ -44,7 +42,7 @@ const Functions = () => {
             {functions.map(f => (
               <tr 
                 key={f.id} 
-                onClick={() => setSelectedFunc(f)}
+                onClick={() => setSelectedFuncId(f.id)}
                 style={{ cursor: 'pointer', backgroundColor: selectedFunc?.id === f.id ? 'rgba(255,255,255,0.05)' : '' }}
               >
                 <td style={{ color: 'var(--accent-color)' }}>{f.id}</td>
@@ -91,10 +89,10 @@ const Functions = () => {
                 <h3 className="text-secondary mb-2" style={{ fontSize: '0.85rem' }}>LATEST REQUEST TIMING</h3>
                 {(() => {
                   const req = selectedFunc.recent_requests[0];
-                  const qTime = req.assigned_at ? ((req.assigned_at - req.created_at) * 1000).toFixed(0) : 0;
-                  const cTime = req.is_cold_start ? ((req.started_at - req.assigned_at) * 1000).toFixed(0) : 0;
-                  const eTime = req.completed_at ? ((req.completed_at - req.started_at) * 1000).toFixed(0) : 0;
-                  const total = req.completed_at ? ((req.completed_at - req.created_at) * 1000).toFixed(0) : 0;
+                  const qTime = req.queue_time_ms != null ? req.queue_time_ms.toFixed(0) : (req.assigned_at ? ((req.assigned_at - req.created_at) * 1000).toFixed(0) : 0);
+                  const cTime = req.startup_time_ms != null ? req.startup_time_ms.toFixed(0) : (req.is_cold_start ? ((req.started_at - req.assigned_at) * 1000).toFixed(0) : 0);
+                  const eTime = req.execution_time_ms != null ? req.execution_time_ms.toFixed(0) : (req.completed_at ? ((req.completed_at - req.started_at) * 1000).toFixed(0) : 0);
+                  const total = req.total_latency_ms != null ? req.total_latency_ms.toFixed(0) : (req.completed_at ? ((req.completed_at - req.created_at) * 1000).toFixed(0) : 0);
                   
                   return (
                     <div style={{ background: 'rgba(0,0,0,0.2)', padding: '1rem', borderRadius: '4px' }}>

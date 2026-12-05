@@ -1,5 +1,6 @@
 from fastapi import APIRouter
 from backend.database import db
+from backend.containers.pool_manager import pool_manager
 import time
 
 router = APIRouter(prefix="/api/dashboard", tags=["dashboard"])
@@ -15,9 +16,8 @@ def get_overview():
     containers = db.execute_read("SELECT count(*) as count FROM containers WHERE state IN ('RUNNING', 'BUSY', 'STARTING', 'WARM', 'IDLE')")
     active_containers = containers[0]['count'] if containers else 0
     
-    # Queue (approximate by looking for null queue_exit_at, though typically invocations are only inserted after completion)
-    queued = db.execute_read("SELECT count(*) as count FROM invocations WHERE queue_exit_at IS NULL")
-    queue_size = queued[0]['count'] if queued else 0
+    # Live in-memory queue depth across all functions
+    queue_size = sum(pool_manager.function_queues.values())
     
     # Metrics (last 60 seconds approximation)
     invocs = db.execute_read("SELECT * FROM invocations WHERE timestamp > ?", (cutoff_iso,))
@@ -103,16 +103,17 @@ def get_scheduler():
     # Get current live state for this function
     warm = db.execute_read("SELECT count(*) as count FROM containers WHERE function_id = ? AND state IN ('WARM', 'IDLE')", (func_id,))
     busy = db.execute_read("SELECT count(*) as count FROM containers WHERE function_id = ? AND state IN ('BUSY', 'RUNNING')", (func_id,))
-    queued = db.execute_read("SELECT count(*) as count FROM invocations WHERE function_id = ? AND queue_exit_at IS NULL", (func_id,))
+    queue_length = pool_manager.get_current_queue_length(func_id)
     func = db.execute_read_one("SELECT name, sla_ms FROM functions WHERE id = ?", (func_id,))
     
     from backend.scheduler.policy_manager import policy_manager
     forecast_data = policy_manager.get_last_forecast(func_id)
+    predicted_rps = dec.get("predicted_rps") if dec.get("predicted_rps") is not None else dec.get("predicted_demand")
     
     return {
         "action": dec["action"],
         "function": func["name"] if func else func_id,
-        "predicted_demand": round(dec["predicted_demand"] or 0, 1),
+        "predicted_demand": round(predicted_rps or 0, 1),
         "available_containers": dec["target_containers"],
         "expected_wait_ms": round(dec["expected_wait_ms"] or 0, 1),
         "sla_budget_ms": round(dec["sla_margin_ms"] or 0, 1),
@@ -122,7 +123,7 @@ def get_scheduler():
         "current_state": {
             "warm_containers": warm[0]["count"] if warm else 0,
             "busy_containers": busy[0]["count"] if busy else 0,
-            "queue_length": queued[0]["count"] if queued else 0,
+            "queue_length": queue_length,
             "sla_ms": func["sla_ms"] if func else 0,
         },
         "forecast": forecast_data["forecast"][:4] if forecast_data and forecast_data["forecast"] else []

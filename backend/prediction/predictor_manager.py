@@ -83,9 +83,11 @@ class PredictorManager:
             for h in range(1, self.horizon_seconds + 1):
                 forecast_array.append(self.predictor.predict(history, horizon=h))
 
-            # Expose full horizon to the dashboard
-            from backend.scheduler.policy_manager import policy_manager
-            policy_manager.set_last_forecast(function_id, history, forecast_array)
+            # Expose full horizon to the dashboard without triggering import locks
+            import sys
+            pm = sys.modules.get('backend.scheduler.policy_manager')
+            if pm and hasattr(pm, 'policy_manager'):
+                pm.policy_manager.set_last_forecast(function_id, history, forecast_array)
 
             # Peak RPS over horizon is what the capacity estimator uses
             predicted_rps = max(forecast_array) if forecast_array else 0.0

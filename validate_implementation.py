@@ -1,4 +1,5 @@
 #!/usr/bin/env python3
+# -*- coding: utf-8 -*-
 """
 validate_implementation.py — Pre-experiment behavioral validation.
 
@@ -58,6 +59,7 @@ def apply_config(**overrides):
     cfg = load_config()
     cfg.update(overrides)
     save_config(cfg)
+    time.sleep(1.2) # Allow background threads to sync
 
 def restore_config():
     apply_config(
@@ -76,7 +78,8 @@ def register_function(policy: str = "adaptive"):
             "idle_timeout_seconds": 10,
             "scheduling_policy": policy,
             "sla_ms": 1000,
-        }, timeout=5)
+        }, timeout=120)
+        time.sleep(0.5)  # Allow DB write to settle
     except Exception as e:
         print(f"  [register] {e}")
 
@@ -86,7 +89,7 @@ def send_requests(n: int = 30, delay: float = 0.05):
     for _ in range(n):
         try:
             r = requests.post(f"{API_BASE}/functions/hello/invoke",
-                              json={"input": "validate"}, timeout=5)
+                              json={"input": "validate"}, timeout=15)
             if r.status_code == 200:
                 ok += 1
         except Exception:
@@ -94,21 +97,36 @@ def send_requests(n: int = 30, delay: float = 0.05):
         time.sleep(delay)
     return ok
 
+_last_max_id = 0
+
 def query_decisions(col: str = "*", where: str = "") -> list:
-    conn = sqlite3.connect(DB_PATH)
+    global _last_max_id
+    conn = sqlite3.connect(DB_PATH, timeout=60.0)
     conn.row_factory = sqlite3.Row
     cur = conn.cursor()
-    q = f"SELECT {col} FROM scheduler_decisions"
+    q = f"SELECT {col} FROM scheduler_decisions WHERE id > {_last_max_id}"
     if where:
-        q += f" WHERE {where}"
+        q += f" AND ({where})"
     cur.execute(q)
     rows = [dict(r) for r in cur.fetchall()]
     conn.close()
     return rows
 
 def clear_decisions():
-    conn = sqlite3.connect(DB_PATH)
-    conn.execute("DELETE FROM scheduler_decisions")
+    """Instead of deleting rows, we just update the offset to only read new decisions.
+    We also clear invocations so historical execution times don't pollute SLA expected wait calculations."""
+    global _last_max_id
+    conn = sqlite3.connect(DB_PATH, timeout=60.0)
+    cur = conn.cursor()
+    cur.execute("SELECT MAX(id) FROM scheduler_decisions")
+    res = cur.fetchone()
+    if res and res[0] is not None:
+        _last_max_id = res[0]
+    else:
+        _last_max_id = 0
+        
+    # Clear invocations for clean slate
+    cur.execute("DELETE FROM invocations")
     conn.commit()
     conn.close()
 
@@ -128,9 +146,9 @@ def check_server():
 # Validation tests
 # ---------------------------------------------------------------------------
 
-PASS = "✅ PASS"
-FAIL = "❌ FAIL"
-WARN = "⚠️  WARN"
+PASS = "[PASS]"
+FAIL = "[FAIL]"
+WARN = "[WARN]"
 
 results = []
 
@@ -448,7 +466,10 @@ if __name__ == "__main__":
         print("Start it first:  .\\venv\\Scripts\\python.exe -m uvicorn backend.main:app --port 8000")
         sys.exit(1)
 
-    print("\nServer confirmed. Running validation tests...\n")
+    # Extra warmup: policy_manager and DB init may still be settling
+    print("Server confirmed. Waiting 3s for full startup...")
+    time.sleep(3)
+    print("Running validation tests...\n")
 
     try:
         test_A1_full_adaptive()

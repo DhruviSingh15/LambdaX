@@ -33,8 +33,17 @@ def create_pattern(duration: int, pattern_config: dict):
         )
         
     elif pattern_type == "periodic":
-        min_rps = pattern_config.get("min_rps", 5)
-        max_rps = pattern_config.get("max_rps", 20)
+        if "min_rps" in pattern_config or "max_rps" in pattern_config:
+            min_rps = pattern_config.get("min_rps", 5)
+            max_rps = pattern_config.get("max_rps", 20)
+        elif "base_rps" in pattern_config or "amplitude" in pattern_config:
+            base_rps = pattern_config.get("base_rps", 8.0)
+            amplitude = pattern_config.get("amplitude", 6.0)
+            min_rps = max(0.0, base_rps - amplitude)
+            max_rps = base_rps + amplitude
+        else:
+            min_rps = 5
+            max_rps = 20
         period_seconds = pattern_config.get("period_seconds", 10)
         print(f"  Pattern: Periodic, oscillates between {min_rps} and {max_rps} RPS every {period_seconds}s")
         return PeriodicWorkload(
@@ -45,7 +54,7 @@ def create_pattern(duration: int, pattern_config: dict):
         )
         
     elif pattern_type == "poisson":
-        lam = pattern_config.get("lambda", 5)
+        lam = pattern_config.get("lambda", pattern_config.get("lambda_rps", 5))
         print(f"  Pattern: Poisson, lambda (average RPS) = {lam}")
         return PoissonWorkload(
             duration_seconds=duration,
